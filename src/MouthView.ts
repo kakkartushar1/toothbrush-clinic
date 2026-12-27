@@ -96,6 +96,68 @@ interface CameraTarget {
   lookAt: THREE.Vector3;
 }
 
+export function updateJawVisibilityForZone(
+  meshes: Record<string, { name: string; visible: boolean }>,
+  zoneId: string,
+): void {
+  const hideUpper = /^(?:lower|q_lower)_(?:left|right)_inner$/.test(zoneId);
+  const hideLower = /^(?:upper|q_upper)_(?:left|right)_inner$/.test(zoneId);
+  for (const mesh of Object.values(meshes)) {
+    if (mesh.name === 'gum_upper' || /^u[rl]_/.test(mesh.name)) mesh.visible = !hideUpper;
+    else if (mesh.name === 'gum_lower' || /^l[rl]_/.test(mesh.name)) mesh.visible = !hideLower;
+  }
+}
+
+export interface JawVisibilityResetState {
+  resetOverride: boolean;
+  zoneId: string;
+  sessionState: string;
+}
+
+function getJawVisibilityContext(data: any, protocol: any): { zoneId: string; sessionState: string } {
+  const sessionState = data?.state ?? '';
+  const zoneIndex = sessionState === 'ZONE_TRANSITION'
+    ? data?.currentZoneIndex + 1
+    : data?.currentZoneIndex;
+  return {
+    zoneId: protocol?.slots?.[zoneIndex]?.id ?? '',
+    sessionState,
+  };
+}
+
+export function applyJawVisibilityForState(
+  meshes: Record<string, { name: string; visible: boolean }>,
+  data: any,
+  protocol: any,
+  resetState: JawVisibilityResetState,
+): void {
+  const context = getJawVisibilityContext(data, protocol);
+  if (context.zoneId !== resetState.zoneId || context.sessionState !== resetState.sessionState) {
+    resetState.resetOverride = false;
+  }
+  resetState.zoneId = context.zoneId;
+  resetState.sessionState = context.sessionState;
+
+  const zoneId = resetState.resetOverride ? '' :
+    context.sessionState === 'BRUSHING' || context.sessionState === 'ZONE_TRANSITION'
+      ? context.zoneId
+      : '';
+  updateJawVisibilityForZone(meshes, zoneId);
+}
+
+export function resetJawVisibilityForCamera(
+  meshes: Record<string, { name: string; visible: boolean }>,
+  data: any,
+  protocol: any,
+  resetState: JawVisibilityResetState,
+): void {
+  const context = getJawVisibilityContext(data, protocol);
+  resetState.resetOverride = true;
+  resetState.zoneId = context.zoneId;
+  resetState.sessionState = context.sessionState;
+  updateJawVisibilityForZone(meshes, '');
+}
+
 /** Default (home) camera: centred, full arch visible with comfortable margins. */
 const DEFAULT_TARGET: CameraTarget = {
   pos:    new THREE.Vector3(0, 0.10, 19.5),
@@ -110,7 +172,7 @@ const DEFAULT_TARGET: CameraTarget = {
  *   Arch depth         z  0 → -5.5
  *   Right side         x  > 0  (anatomical LEFT = screen RIGHT for patient facing viewer)
  */
-const ZONE_CAMERA_TARGETS: Record<string, CameraTarget> = {
+export const ZONE_CAMERA_TARGETS: Record<string, CameraTarget> = {
   // ---- 12-zone outer (front view, tilted slightly toward buccal) ----
   upper_right_outer:   { pos: new THREE.Vector3( 3.2,  1.8, 11.0), lookAt: new THREE.Vector3( 2.5,  1.4, -1.5) },
   upper_front_outer:   { pos: new THREE.Vector3( 0.0,  2.5, 12.5), lookAt: new THREE.Vector3( 0.0,  1.4,  0.0) },
@@ -119,13 +181,13 @@ const ZONE_CAMERA_TARGETS: Record<string, CameraTarget> = {
   lower_front_outer:   { pos: new THREE.Vector3( 0.0, -2.5, 12.5), lookAt: new THREE.Vector3( 0.0, -1.4,  0.0) },
   lower_left_outer:    { pos: new THREE.Vector3(-3.2, -1.8, 11.0), lookAt: new THREE.Vector3(-2.5, -1.4, -1.5) },
 
-  // ---- 12-zone inner (camera behind the arch — shifted to z < 0) ----
-  upper_right_inner:   { pos: new THREE.Vector3( 3.0,  2.2, -9.5), lookAt: new THREE.Vector3( 2.5,  1.4, -1.5) },
+  // ---- 12-zone inner (elevated cross-arch view into the active horseshoe) ----
+  upper_right_inner:   { pos: new THREE.Vector3(-5.5, -3.75,  2.75), lookAt: new THREE.Vector3( 3.351,  0.930, -2.487) },
   upper_front_inner:   { pos: new THREE.Vector3( 0.0,  2.8,-11.0), lookAt: new THREE.Vector3( 0.0,  1.4,  0.0) },
-  upper_left_inner:    { pos: new THREE.Vector3(-3.0,  2.2, -9.5), lookAt: new THREE.Vector3(-2.5,  1.4, -1.5) },
-  lower_right_inner:   { pos: new THREE.Vector3( 3.0, -2.2, -9.5), lookAt: new THREE.Vector3( 2.5, -1.4, -1.5) },
+  upper_left_inner:    { pos: new THREE.Vector3( 5.5, -3.75,  2.75), lookAt: new THREE.Vector3(-3.351,  0.931, -2.488) },
+  lower_right_inner:   { pos: new THREE.Vector3(-5.5,  3.75,  2.75), lookAt: new THREE.Vector3( 3.351, -0.931, -2.488) },
   lower_front_inner:   { pos: new THREE.Vector3( 0.0, -2.8,-11.0), lookAt: new THREE.Vector3( 0.0, -1.4,  0.0) },
-  lower_left_inner:    { pos: new THREE.Vector3(-3.0, -2.2, -9.5), lookAt: new THREE.Vector3(-2.5, -1.4, -1.5) },
+  lower_left_inner:    { pos: new THREE.Vector3( 5.5,  3.75,  2.75), lookAt: new THREE.Vector3(-3.351, -0.930, -2.487) },
 
   // ---- chewing / occlusal (angled view to see biting tables clearly) ----
   upper_right_chewing: { pos: new THREE.Vector3( 2.2, -2.8, 8.5), lookAt: new THREE.Vector3( 2.5,  0.8, -2.2) },
@@ -139,11 +201,11 @@ const ZONE_CAMERA_TARGETS: Record<string, CameraTarget> = {
   q_lower_right_outer: { pos: new THREE.Vector3( 2.8, -1.6, 11.0), lookAt: new THREE.Vector3( 2.2, -1.2, -1.0) },
   q_lower_left_outer:  { pos: new THREE.Vector3(-2.8, -1.6, 11.0), lookAt: new THREE.Vector3(-2.2, -1.2, -1.0) },
 
-  // ---- 8-zone inner ----
-  q_upper_right_inner: { pos: new THREE.Vector3( 2.8,  2.0, -9.0), lookAt: new THREE.Vector3( 2.2,  1.2, -1.0) },
-  q_upper_left_inner:  { pos: new THREE.Vector3(-2.8,  2.0, -9.0), lookAt: new THREE.Vector3(-2.2,  1.2, -1.0) },
-  q_lower_right_inner: { pos: new THREE.Vector3( 2.8, -2.0, -9.0), lookAt: new THREE.Vector3( 2.2, -1.2, -1.0) },
-  q_lower_left_inner:  { pos: new THREE.Vector3(-2.8, -2.0, -9.0), lookAt: new THREE.Vector3(-2.2, -1.2, -1.0) },
+  // ---- 8-zone inner (elevated cross-arch view into the active horseshoe) ----
+  q_upper_right_inner: { pos: new THREE.Vector3(-4.5, -3.75,  1.25), lookAt: new THREE.Vector3( 2.335,  0.842, -1.522) },
+  q_upper_left_inner:  { pos: new THREE.Vector3( 4.5, -3.75,  1.25), lookAt: new THREE.Vector3(-2.337,  0.842, -1.523) },
+  q_lower_right_inner: { pos: new THREE.Vector3(-4.5,  3.75,  1.25), lookAt: new THREE.Vector3( 2.337, -0.842, -1.523) },
+  q_lower_left_inner:  { pos: new THREE.Vector3( 4.5,  3.75,  1.25), lookAt: new THREE.Vector3(-2.335, -0.842, -1.522) },
 };
 
 // ---------------------------------------------------------------------------
@@ -190,6 +252,11 @@ export class MouthView implements MouthViewPort {
   // Current session phase, used to drive the animated toothbrush
   private currentState  = 'IDLE';
   private currentZoneIndex = -1;
+  private jawVisibilityResetState: JawVisibilityResetState = {
+    resetOverride: false,
+    zoneId: '',
+    sessionState: '',
+  };
 
   // Animated toothbrush (procedural; can be swapped for a real GLB later)
   private toothbrush: THREE.Group | null = null;
@@ -286,12 +353,16 @@ export class MouthView implements MouthViewPort {
   // ---------------------------------------------------------------------------
 
   updateState(data: any, protocol: any): void {
-    if (!protocol?.slots) return;
+    if (!protocol?.slots) {
+      applyJawVisibilityForState(this.meshes, data, protocol, this.jawVisibilityResetState);
+      return;
+    }
 
     this.latestData = data;
     this.latestProtocol = protocol;
     this.currentState = data.state;
     this.currentZoneIndex = data.currentZoneIndex ?? -1;
+    applyJawVisibilityForState(this.meshes, data, protocol, this.jawVisibilityResetState);
 
     this.completedMeshNames.clear();
     this.activeMeshNames.clear();
@@ -441,17 +512,22 @@ export class MouthView implements MouthViewPort {
     this.brushZoneId = '';
     this.brushRegionKey = '';
     this.brushTime = 0;
+    updateJawVisibilityForZone(this.meshes, '');
     Object.keys(this.meshes).forEach(n => this.completedMeshNames.add(n));
     this.applyVisuals();
   }
 
   focusZone(zoneId: string): void {
     if (this.cameraMode !== 'auto') return;
+    updateJawVisibilityForZone(this.meshes, zoneId);
     const target = ZONE_CAMERA_TARGETS[zoneId] ?? DEFAULT_TARGET;
     this.startTween(target);
   }
 
   resetCamera(): void {
+    resetJawVisibilityForCamera(
+      this.meshes, this.latestData, this.latestProtocol, this.jawVisibilityResetState,
+    );
     this.manualPanX = 0;
     this.manualPanY = 0;
     this.manualZoom = 1.0;
@@ -717,6 +793,9 @@ export class MouthView implements MouthViewPort {
       } catch (err) {
         console.error('[MouthView] Manifest validation failed:', err);
       }
+      applyJawVisibilityForState(
+        this.meshes, this.latestData, this.latestProtocol, this.jawVisibilityResetState,
+      );
       this.scene.add(gltf.scene);
       this.applyVisuals();
 
